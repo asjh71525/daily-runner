@@ -1,0 +1,9 @@
+psutil
+pyyaml
+opencv-python
+numpy
+pillow
+PySide6-Fluent-Widgets
+winotify
+genshin
+comtypes

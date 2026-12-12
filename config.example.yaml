@@ -1,0 +1,336 @@
+settings:
+  stop_on_failure: false
+  kill_existing_ok: true
+  reset_hour: 4
+games:
+- id: nte
+  name: 異環
+  enabled: false
+  auto_pilgrimage: true
+  icon: ''
+  launch:
+    type: ok
+    path: ''
+  launcher_dir: ''
+  launcher_processes:
+  - NTEGlobalLauncher.exe
+  - NTEGlobalGame.exe
+  - NTEGlobalBrowser.exe
+  game_processes:
+  - HTGame.exe
+  launch_timeout_min: 10
+  game_ready_wait_sec: 30
+  ok:
+    dir: ''
+    app: ok-nte
+    task: DailyRoutineTask
+    pilgrimage_task: AnomalyPilgrimage
+    timeout_min: 40
+  cleanup:
+    kill_game: true
+    kill_launcher: true
+  daily_tasks:
+  - id: auto_daily
+    name: ok-nte 自動日常總流程
+    target: 1
+    auto_keywords:
+    - Successfully Executed Task
+    - 结束执行日常任务
+  - id: stamina
+    name: 體力消耗（異象界域 / 追獵）
+    target: 1
+    auto_keywords:
+    - 異象界域
+    - 异象界域
+    - 異象追獵
+    - 异象追猎
+  - id: coffee
+    name: 一咖舍收菜補貨
+    target: 1
+    auto_keywords:
+    - 一咖舍
+  - id: daily_claim
+    name: 日常與環期獎勵領取
+    target: 1
+    auto_keywords:
+    - 日常領取
+    - 日常领取
+  - id: furniture
+    name: 異象家具領取
+    target: 1
+    auto_keywords:
+    - 異象家具
+    - 异象家具
+  weekly_tasks:
+  - id: pilgrimage
+    name: 異象巡禮（週本 Boss）
+    target: 3
+- id: ww
+  name: 鳴潮
+  enabled: false
+  icon: ''
+  launch:
+    type: ok
+    uri: com.epicgames.launcher://apps/e885327ce4414509bff4c10757f88334%3Ab873e9e6a8bb4801b700dda4cc33078c%3Aa5faf668dbaf499c8dc2917bf1c346e5?action=launch&silent=true
+  launcher_dir: ''
+  launcher_processes:
+  - launcher.exe
+  game_processes:
+  - Client-Win64-Shipping.exe
+  - Wuthering Waves.exe
+  launch_timeout_min: 10
+  game_ready_wait_sec: 30
+  ok:
+    dir: ''
+    app: ok-ww
+    task: DailyTask
+    timeout_min: 40
+    max_retries: 2
+    retry_delay_sec: 15
+    restart_on_game_close: true
+    game_gone_sec: 25
+  cleanup:
+    kill_game: true
+    kill_launcher: true
+  daily_tasks:
+  - id: auto_daily
+    name: ok-ww 自動日常總流程
+    target: 1
+    auto_keywords:
+    - 每日任務已完成
+    - Daily Task Completed
+    - Successfully Executed Task
+  - id: daily_reward
+    name: 每日活躍度獎勵領取
+    target: 1
+    auto_keywords:
+    - 領取每日獎勵
+    - claim_daily
+    - 每日任務已完成
+  - id: mail_bp
+    name: 郵件與先約電臺領取
+    target: 1
+    auto_keywords:
+    - 領取先約電臺獎勵
+    - claim mail
+  weekly_tasks:
+  - id: weekly_garden
+    name: 千道門扉 / 每週樂園 (6000分)
+    target: 1
+    auto_keywords:
+    - 每週樂園任務已完成
+    - weekly garden already completed
+    - Garden task completed
+    - 當前樂園進度：[6000
+  - id: weekly_boss
+    name: 戰歌重奏（週本 Boss）
+    target: 3
+- id: ef
+  name: 終末地
+  enabled: false
+  has_weekly: false
+  icon: ''
+  runner: maa
+  launch:
+    type: maa
+  launcher_dir: ''
+  launcher_processes:
+  - Launcher.exe
+  - Games.exe
+  game_processes:
+  - Endfield.exe
+  maa:
+    dir: ''
+    exe: MaaEnd.exe
+    instance_id: 729dzhr
+    instance_name: 全套日常
+    timeout_min: 40
+  cleanup:
+    kill_game: true
+    kill_launcher: true
+  daily_tasks:
+  - id: auto_daily
+    name: MaaEnd 全套日常總流程
+    target: 1
+    auto_keywords:
+    - __MAA_SUCCEEDED__
+  - id: visit_friends
+    name: 拜訪好友
+    target: 1
+    auto_keywords:
+    - 拜訪好友
+    - 拜访好友
+  - id: dijiang_rewards
+    name: 基建任務（帝江號）
+    target: 1
+    auto_keywords:
+    - 基建任務
+    - 基建任务
+    - 帝江
+  - id: credit_shop
+    name: 信用點購物
+    target: 1
+    auto_keywords:
+    - 信用點購物
+    - 信用点购物
+  - id: outpost_trade
+    name: 據點交易
+    target: 1
+    auto_keywords:
+    - 據點交易
+    - 据点交易
+  - id: daily_rewards
+    name: 日常獎勵領取
+    target: 1
+    auto_keywords:
+    - 日常獎勵領取
+    - 日常奖励领取
+  - id: protocol_space
+    name: 協議空間（清體力）
+    target: 1
+    auto_keywords:
+    - 協議空間
+    - 协议空间
+    - 理智
+    - ProtocolSpace
+  weekly_tasks: []
+- id: zzz
+  name: 絕區零
+  enabled: false
+  has_weekly: true
+  icon: ''
+  runner: od
+  launch:
+    type: od
+  launcher_dir: ''
+  launcher_processes:
+  - HYP.exe
+  - launcher.exe
+  game_processes:
+  - ZenlessZoneZero.exe
+  launch_timeout_min: 10
+  game_ready_wait_sec: 25
+  od:
+    dir: ''
+    exe: OneDragon-RuntimeLauncher.exe
+    instance: '01'
+    args:
+    - -o
+    - -c
+    timeout_min: 45
+  cleanup:
+    kill_game: true
+    kill_launcher: true
+  daily_tasks:
+  - id: auto_daily
+    name: zzz-od 一條龍總流程
+    target: 1
+    od_apps: []
+  - id: scratch_card
+    name: 刮刮卡
+    target: 1
+    od_apps:
+    - scratch_card
+    - hou_hou_bakery
+    - daily_signin
+  - id: coffee
+    name: 喝咖啡
+    target: 1
+    od_apps:
+    - coffee
+  - id: random_play
+    name: 錄影帶店經營
+    target: 1
+    od_apps:
+    - random_play
+  - id: charge_plan
+    name: 體力消耗計畫
+    target: 1
+    od_apps:
+    - charge_plan
+  - id: engagement_reward
+    name: 活躍度 / 郵件 / 城募領獎
+    target: 1
+    od_apps:
+    - engagement_reward
+    - email
+    - city_fund
+  weekly_tasks:
+  - id: ridu_weekly
+    name: 麗都週紀
+    target: 1
+    od_apps:
+    - ridu_weekly
+  - id: notorious_hunt
+    name: 惡名狩獵（週本）
+    target: 1
+    od_apps:
+    - notorious_hunt
+  - id: bounty_commission
+    name: 每週委託
+    target: 8000
+    od_apps: []
+- id: hsr
+  name: 崩壞：星穹鐵道
+  enabled: false
+  has_weekly: true
+  icon: ''
+  runner: m7a
+  launch:
+    type: m7a
+  launcher_dir: ''
+  launcher_processes:
+  - HYP.exe
+  - launcher.exe
+  game_processes:
+  - StarRail.exe
+  launch_timeout_min: 10
+  game_ready_wait_sec: 0
+  m7a:
+    dir: ''
+    exe: m7a.exe
+    task: main
+    timeout_min: 45
+  cleanup:
+    kill_game: true
+    kill_launcher: false
+  daily_tasks:
+  - id: auto_daily
+    name: 三月七完整運行 (main)
+    target: 1
+    m7a_tasks:
+    - main
+    - daily
+    - routine
+  - id: daily_training
+    name: 每日實訓（活躍度 500）
+    target: 1
+    m7a_tasks:
+    - main
+    - daily
+  - id: power
+    name: 開拓力消耗
+    target: 1
+    m7a_tasks:
+    - main
+    - daily
+    - power
+  - id: dispatch_mail
+    name: 委託 / 郵件 / 無名勳禮領獎
+    target: 1
+    m7a_tasks:
+    - main
+    - daily
+    - routine
+  weekly_tasks:
+  - id: weekly_rogue_or_cw
+    name: 差分 / 模擬宇宙 或 貨幣戰爭（擇一）
+    target: 1
+    m7a_tasks:
+    - divergent
+    - universe
+    - currencywars
+  - id: echo_of_war
+    name: 歷戰餘響（週本）
+    target: 3
+    m7a_tasks: []
