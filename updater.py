@@ -16,7 +16,7 @@ import requests
 from paths import ROOT
 from version import __version__
 
-DEFAULT_GITHUB_REPO = ""
+DEFAULT_GITHUB_REPO = "asjh71525/daily-runner"
 CONFIG_PATH = ROOT / "data" / "update_config.json"
 DEFAULT_UPDATE_CONFIG: dict[str, Any] = {
     "repo": DEFAULT_GITHUB_REPO,
