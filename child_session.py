@@ -29,6 +29,7 @@ CONFIG_PATH = DATA_DIR / "child_session.json"
 ENDPOINT_PATH = DATA_DIR / "child_agent_endpoint.json"
 LAUNCH_ARM_PATH = DATA_DIR / "child_launch_arm.json"
 LAUNCH_ARM_TTL_SECONDS = 120.0
+CRED_FALLBACK_PATH = DATA_DIR / "child_cred.bin"
 CRED_TARGET = "DailyGameRunner_ChildSession"
 SHORTCUT_NAME = "DailyGameRunner-ChildAgent.lnk"
 TASK_NAME = "DailyGameRunner-ChildAgent"
@@ -232,43 +233,90 @@ def sign_in_name() -> str:
     return f"{os.environ.get('COMPUTERNAME', '.')}{_BS}{user}"
 
 
-# ----------------------------------------------------------------- Windows 認證管理員
-def save_password(username: str, password: str) -> None:
-    import win32cred
+# ----------------------------------------------------------------- Windows 認證管理員 + DPAPI 備援
+def _save_password_dpapi(username: str, password: str) -> None:
+    import win32crypt
 
-    cred = {
-        "Type": win32cred.CRED_TYPE_GENERIC,
-        "TargetName": CRED_TARGET,
-        "UserName": username,
-        "CredentialBlob": str(password),
-        "Persist": win32cred.CRED_PERSIST_LOCAL_MACHINE,
-        "Comment": "手遊日活管家子畫面登入憑證",
-    }
-    win32cred.CredWrite(cred, 0)
+    raw = json.dumps({"u": username, "p": password}, ensure_ascii=False).encode("utf-8")
+    blob = win32crypt.CryptProtectData(raw, CRED_TARGET, None, None, None, 0)
+    CRED_FALLBACK_PATH.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=".cred_", suffix=".tmp", dir=str(CRED_FALLBACK_PATH.parent))
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(blob)
+        os.replace(tmp_name, CRED_FALLBACK_PATH)
+    finally:
+        if os.path.exists(tmp_name):
+            try:
+                os.remove(tmp_name)
+            except OSError:
+                pass
+
+
+def _load_password_dpapi() -> tuple[str, str]:
+    if not CRED_FALLBACK_PATH.exists():
+        return "", ""
+    try:
+        import win32crypt
+
+        blob = CRED_FALLBACK_PATH.read_bytes()
+        _, raw = win32crypt.CryptUnprotectData(blob, None, None, None, 0)
+        data = json.loads(raw.decode("utf-8"))
+        return str(data.get("u") or ""), str(data.get("p") or "")
+    except Exception:
+        return "", ""
+
+
+def _delete_password_dpapi() -> None:
+    try:
+        CRED_FALLBACK_PATH.unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
+def save_password(username: str, password: str) -> None:
+    try:
+        import win32cred
+
+        cred = {
+            "Type": win32cred.CRED_TYPE_GENERIC,
+            "TargetName": CRED_TARGET,
+            "UserName": username,
+            "CredentialBlob": str(password),
+            "Persist": win32cred.CRED_PERSIST_LOCAL_MACHINE,
+            "Comment": "手遊日活管家子畫面登入憑證",
+        }
+        win32cred.CredWrite(cred, 0)
+        _delete_password_dpapi()
+    except Exception:
+        _save_password_dpapi(username, password)
 
 
 def load_password() -> tuple[str, str]:
-    import win32cred
-
     try:
+        import win32cred
+
         cred = win32cred.CredRead(CRED_TARGET, win32cred.CRED_TYPE_GENERIC, 0)
+        blob = cred.get("CredentialBlob") or b""
+        if isinstance(blob, bytes):
+            pwd = blob.decode("utf-16-le", errors="ignore").rstrip("\0")
+        else:
+            pwd = str(blob)
+        if pwd:
+            return str(cred.get("UserName") or ""), pwd
     except Exception:
-        return "", ""
-    blob = cred.get("CredentialBlob") or b""
-    if isinstance(blob, bytes):
-        pwd = blob.decode("utf-16-le", errors="ignore").rstrip("\0")
-    else:
-        pwd = str(blob)
-    return str(cred.get("UserName") or ""), pwd
+        pass
+    return _load_password_dpapi()
 
 
 def delete_password() -> None:
-    import win32cred
-
     try:
+        import win32cred
+
         win32cred.CredDelete(CRED_TARGET, win32cred.CRED_TYPE_GENERIC, 0)
     except Exception:
         pass
+    _delete_password_dpapi()
 
 
 # ----------------------------------------------------------------- Startup 捷徑管理
@@ -346,7 +394,7 @@ _EXPLORER_POLICIES_KEY = r"Software\Microsoft\Windows\CurrentVersion\Policies\Ex
 class StartupAppsLogonGuard:
     """在子會話登入期間暫時停用 HKCU/HKLM Run 自啟動程式，逾時、手動釋放或結束時自動還原。"""
 
-    def __init__(self, timeout: float = 15.0):
+    def __init__(self, timeout: float = 30.0):
         self._lock = threading.Lock()
         self._saved: list[tuple[int, str, int | None]] = []
         self._restored = False

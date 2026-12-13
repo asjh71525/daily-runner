@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from PySide6.QtCore import Signal
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import QFileDialog, QFormLayout, QHBoxLayout, QVBoxLayout, QWidget
 from qfluentwidgets import (
     CaptionLabel,
@@ -27,6 +27,15 @@ from qfluentwidgets import (
 
 from paths import ROOT
 import tracker
+
+
+class _NoWheelSpinBox(SpinBox):
+    def __init__(self, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+
+    def wheelEvent(self, event) -> None:
+        event.ignore()
 
 
 def _load_maa_instances(maa_dir: str) -> list[tuple[str, str]]:
@@ -103,7 +112,7 @@ class GameScriptCard(HeaderCardWidget):
             self._refresh_maa_instances(select_id=self._fallback_instance[0])
             form.addRow("執行實例：", self.instance_combo)
 
-            self.timeout_spin = SpinBox(self)
+            self.timeout_spin = _NoWheelSpinBox(self)
             self.timeout_spin.setRange(5, 180)
             self.timeout_spin.setValue(int(maa_cfg.get("timeout_min", 40)))
             form.addRow("超時上限（分鐘）：", self.timeout_spin)
@@ -124,7 +133,7 @@ class GameScriptCard(HeaderCardWidget):
             self.instance_edit.setText(str(od_cfg.get("instance", "01")))
             form.addRow("帳號實例編號：", self.instance_edit)
 
-            self.timeout_spin = SpinBox(self)
+            self.timeout_spin = _NoWheelSpinBox(self)
             self.timeout_spin.setRange(5, 180)
             self.timeout_spin.setValue(int(od_cfg.get("timeout_min", 45)))
             form.addRow("超時上限（分鐘）：", self.timeout_spin)
@@ -145,7 +154,7 @@ class GameScriptCard(HeaderCardWidget):
             self.task_edit.setText(str(m7a_cfg.get("task", "main")))
             form.addRow("執行任務：", self.task_edit)
 
-            self.timeout_spin = SpinBox(self)
+            self.timeout_spin = _NoWheelSpinBox(self)
             self.timeout_spin.setRange(5, 180)
             self.timeout_spin.setValue(int(m7a_cfg.get("timeout_min", 45)))
             form.addRow("超時上限（分鐘）：", self.timeout_spin)
@@ -166,7 +175,7 @@ class GameScriptCard(HeaderCardWidget):
             self.task_edit.setText(str(ok_cfg.get("task", "")))
             form.addRow("執行任務 (-t)：", self.task_edit)
 
-            self.timeout_spin = SpinBox(self)
+            self.timeout_spin = _NoWheelSpinBox(self)
             self.timeout_spin.setRange(5, 180)
             self.timeout_spin.setValue(int(ok_cfg.get("timeout_min", 40)))
             form.addRow("超時上限（分鐘）：", self.timeout_spin)

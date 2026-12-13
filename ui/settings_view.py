@@ -6,7 +6,7 @@ import webbrowser
 from pathlib import Path
 from typing import Any
 
-from PySide6.QtCore import QThread, QUrl, Signal
+from PySide6.QtCore import QThread, QUrl, Qt, Signal
 from PySide6.QtWidgets import QDialog, QFormLayout, QHBoxLayout, QVBoxLayout, QWidget
 from qfluentwidgets import (
     BodyLabel,
@@ -37,6 +37,15 @@ import skport_client
 import tracker
 import updater
 from version import __version__
+
+
+class _NoWheelSpinBox(SpinBox):
+    def __init__(self, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+
+    def wheelEvent(self, event) -> None:
+        event.ignore()
 
 
 class _EmailTestWorker(QThread):
@@ -277,9 +286,9 @@ class SettingsInterface(ScrollArea):
         rule_form.addRow("啟用每日未完成提醒：", self.enabled_sw)
 
         time_row = QHBoxLayout()
-        self.hour_spin = SpinBox(rule_card)
+        self.hour_spin = _NoWheelSpinBox(rule_card)
         self.hour_spin.setRange(0, 23)
-        self.min_spin = SpinBox(rule_card)
+        self.min_spin = _NoWheelSpinBox(rule_card)
         self.min_spin.setRange(0, 59)
         time_row.addWidget(self.hour_spin)
         time_row.addWidget(BodyLabel("時", rule_card))
@@ -288,7 +297,7 @@ class SettingsInterface(ScrollArea):
         time_row.addStretch(1)
         rule_form.addRow("每日提醒時間：", time_row)
 
-        self.reset_hour_spin = SpinBox(rule_card)
+        self.reset_hour_spin = _NoWheelSpinBox(rule_card)
         self.reset_hour_spin.setRange(0, 23)
         rule_form.addRow("遊戲換日時間（時）：", self.reset_hour_spin)
 
@@ -368,7 +377,7 @@ class SettingsInterface(ScrollArea):
         email_form.addRow("SMTP 伺服器：", self.smtp_host_edit)
 
         port_row = QHBoxLayout()
-        self.smtp_port_spin = SpinBox(email_card)
+        self.smtp_port_spin = _NoWheelSpinBox(email_card)
         self.smtp_port_spin.setRange(1, 65535)
         self.smtp_sec_combo = ComboBox(email_card)
         self._sec_modes = [("starttls", "STARTTLS (587)"), ("ssl", "SSL/TLS (465)")]
@@ -411,7 +420,7 @@ class SettingsInterface(ScrollArea):
         hoyo_form.addRow("啟用 HoYoLAB 即時資訊：", self.hoyo_enabled_sw)
 
         interval_row = QHBoxLayout()
-        self.hoyo_interval_spin = SpinBox(hoyo_card)
+        self.hoyo_interval_spin = _NoWheelSpinBox(hoyo_card)
         self.hoyo_interval_spin.setRange(5, 180)
         interval_row.addWidget(self.hoyo_interval_spin)
         interval_row.addWidget(BodyLabel("分鐘（預設 30 分鐘自動更新）", hoyo_card))
@@ -454,7 +463,7 @@ class SettingsInterface(ScrollArea):
         skp_form.addRow("啟用 SKPORT 即時資訊：", self.skp_enabled_sw)
 
         skp_int_row = QHBoxLayout()
-        self.skp_interval_spin = SpinBox(skp_card)
+        self.skp_interval_spin = _NoWheelSpinBox(skp_card)
         self.skp_interval_spin.setRange(5, 180)
         skp_int_row.addWidget(self.skp_interval_spin)
         skp_int_row.addWidget(BodyLabel("分鐘（預設 30 分鐘自動更新）", skp_card))

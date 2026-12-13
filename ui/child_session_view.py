@@ -5,7 +5,8 @@ import ctypes
 from ctypes import wintypes
 from typing import Any
 
-from PySide6.QtCore import QEvent, QPoint, QRect, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QPoint, QRect, QRegularExpression, Qt, QTimer, Signal
+from PySide6.QtGui import QRegularExpressionValidator
 from PySide6.QtWidgets import QApplication, QHBoxLayout, QVBoxLayout, QWidget
 from qfluentwidgets import (
     BodyLabel,
@@ -274,7 +275,16 @@ class _PasswordDialog(MessageBoxBase):
             self,
         )
         self.pwdEdit = PasswordLineEdit(self)
-        self.pwdEdit.setPlaceholderText("請輸入 Windows 密碼")
+        self.pwdEdit.setAttribute(Qt.WidgetAttribute.WA_InputMethodEnabled, False)
+        self.pwdEdit.setInputMethodHints(
+            Qt.InputMethodHint.ImhHiddenText
+            | Qt.InputMethodHint.ImhNoAutoUppercase
+            | Qt.InputMethodHint.ImhNoPredictiveText
+            | Qt.InputMethodHint.ImhPreferLatin
+            | Qt.InputMethodHint.ImhSensitiveData
+        )
+        self.pwdEdit.setValidator(QRegularExpressionValidator(QRegularExpression(r"^[ -~]*$"), self.pwdEdit))
+        self.pwdEdit.setPlaceholderText("請輸入 Windows 密碼（英文、數字與符號）")
         self.saveCheck = CheckBox("記住密碼（加密儲存於 Windows 認證管理員）", self)
         self.saveCheck.setChecked(True)
 
@@ -585,7 +595,7 @@ class ChildSessionInterface(ScrollArea):
         try:
             self._release_startup_guard()
             if self._cfg.get("close_all_startup_apps", True):
-                self._startup_guard = child_session.StartupAppsLogonGuard(timeout=15.0)
+                self._startup_guard = child_session.StartupAppsLogonGuard(timeout=30.0)
             child_session.arm_child_launch()
             self.rdp_view.connect_session(w, h, username, password)
             self._poll_timer.start()

@@ -211,6 +211,8 @@ def main() -> None:
         "--hidden-import",
         "win32cred",
         "--hidden-import",
+        "win32crypt",
+        "--hidden-import",
         "win32com.client",
         "--hidden-import",
         "pythoncom",
