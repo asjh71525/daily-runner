@@ -17,12 +17,14 @@ from qfluentwidgets import (
     InfoBar,
     InfoBarPosition,
     LineEdit,
+    MessageBoxBase,
     PasswordLineEdit,
     PrimaryPushButton,
     ProgressBar,
     PushButton,
     ScrollArea,
     SpinBox,
+    SubtitleLabel,
     SwitchButton,
     Theme,
     TitleLabel,
@@ -171,6 +173,32 @@ class _SkportLoginDialog(QDialog):
         return "; ".join(f"{k}={v}" for k, v in self._cookies.items())
 
 
+class _UpdateProgressDialog(MessageBoxBase):
+    def __init__(self, target_ver: str, is_patch: bool, parent: QWidget | None = None):
+        super().__init__(parent)
+        kind = "增量更新包" if is_patch else "完整更新包"
+        self.titleLabel = SubtitleLabel(f"正在更新至 v{target_ver}（{kind}）", self)
+        self.stageLabel = BodyLabel("正在準備下載更新…", self)
+        self.progressBar = ProgressBar(self)
+        self.progressBar.setRange(0, 100)
+        self.progressBar.setValue(0)
+        self.detailLabel = CaptionLabel("請勿關閉程式，更新完成後將自動重啟。", self)
+
+        self.viewLayout.addWidget(self.titleLabel)
+        self.viewLayout.addWidget(self.stageLabel)
+        self.viewLayout.addWidget(self.progressBar)
+        self.viewLayout.addWidget(self.detailLabel)
+
+        self.buttonGroup.hide()
+        self.widget.setMinimumWidth(420)
+
+    def set_progress(self, pct: int, stage_text: str, detail_text: str = "") -> None:
+        self.progressBar.setValue(max(0, min(100, int(pct))))
+        self.stageLabel.setText(stage_text)
+        if detail_text:
+            self.detailLabel.setText(detail_text)
+
+
 class _UpdateCheckWorker(QThread):
     finished_check = Signal(dict)
 
@@ -184,6 +212,7 @@ class _UpdateCheckWorker(QThread):
 
 class _UpdateApplyWorker(QThread):
     progress_changed = Signal(int, int)
+    stage_changed = Signal(str, int, int)
     finished_apply = Signal(bool, str, str)
 
     def __init__(self, download_url: str):
@@ -199,11 +228,13 @@ class _UpdateApplyWorker(QThread):
                 bat = updater.download_and_prepare_zip_update(
                     self.download_url,
                     on_progress=lambda d, t: self.progress_changed.emit(d, t),
+                    on_stage=lambda s, c, t: self.stage_changed.emit(s, c, t),
                 )
                 self.finished_apply.emit(True, "已下載更新檔，準備重新啟動套用更新。", str(bat))
             except Exception as exc:
                 self.finished_apply.emit(False, f"下載更新失敗：{exc}", "")
         else:
+            self.stage_changed.emit("git", 50, 100)
             ok, msg = updater.apply_git_update()
             self.finished_apply.emit(ok, msg, "")
 
@@ -519,6 +550,7 @@ class SettingsInterface(ScrollArea):
 
         self._update_check_worker: _UpdateCheckWorker | None = None
         self._update_apply_worker: _UpdateApplyWorker | None = None
+        self._update_dlg: _UpdateProgressDialog | None = None
         self._latest_update_info: dict[str, Any] = {}
 
         # 底部儲存列
@@ -931,26 +963,60 @@ class SettingsInterface(ScrollArea):
         self.update_check_btn.setEnabled(False)
         self.update_apply_btn.setEnabled(False)
         self.update_apply_btn.setText("更新中…")
+
+        latest = str(info.get("latest_version") or "?")
+        is_patch = bool(info.get("is_patch", False))
         if getattr(sys, "frozen", False):
             self.update_progress.setValue(0)
             self.update_progress.setVisible(True)
             self.update_status_lbl.setText("正在下載更新壓縮檔…")
         else:
             self.update_status_lbl.setText("正在透過 git pull 拉取最新版本…")
+
+        if self._update_dlg is not None:
+            try:
+                self._update_dlg.close()
+            except Exception:
+                pass
+        self._update_dlg = _UpdateProgressDialog(latest, is_patch, self.window())
+        if not getattr(sys, "frozen", False):
+            self._update_dlg.set_progress(30, "正在透過 git pull 拉取最新版本…")
+        self._update_dlg.show()
+
         self._update_apply_worker = _UpdateApplyWorker(str(info.get("download_url") or ""))
         self._update_apply_worker.progress_changed.connect(self._on_update_progress)
+        self._update_apply_worker.stage_changed.connect(self._on_update_stage)
         self._update_apply_worker.finished_apply.connect(self._on_update_applied)
         self._update_apply_worker.start()
 
     def _on_update_progress(self, downloaded: int, total: int) -> None:
         if total > 0:
-            pct = max(0, min(100, int(downloaded * 100 / total)))
+            pct = max(0, min(85, int(downloaded * 85 / total)))
             self.update_progress.setValue(pct)
             mb_d = downloaded / (1024 * 1024)
             mb_t = total / (1024 * 1024)
-            self.update_status_lbl.setText(f"正在下載更新：{mb_d:.1f} / {mb_t:.1f} MB ({pct}%)")
+            msg = f"正在下載更新：{mb_d:.1f} / {mb_t:.1f} MB ({pct}%)"
+            self.update_status_lbl.setText(msg)
+            if self._update_dlg is not None:
+                self._update_dlg.set_progress(pct, msg)
+
+    def _on_update_stage(self, stage: str, cur: int, total: int) -> None:
+        if stage == "extract" and total > 0:
+            pct = 85 + max(0, min(14, int(cur * 14 / total)))
+            msg = f"正在解壓縮更新檔… ({cur}/{total})"
+            self.update_progress.setValue(pct)
+            self.update_status_lbl.setText(msg)
+            if self._update_dlg is not None:
+                self._update_dlg.set_progress(pct, msg, "即將自動套用更新並重新啟動…")
 
     def _on_update_applied(self, ok: bool, msg: str, bat_path: str) -> None:
+        if self._update_dlg is not None:
+            try:
+                self._update_dlg.close()
+            except Exception:
+                pass
+            self._update_dlg = None
+
         self.update_check_btn.setEnabled(True)
         self.update_apply_btn.setText("下載並更新")
         self.update_progress.setVisible(False)

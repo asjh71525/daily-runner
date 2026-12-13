@@ -139,13 +139,18 @@ def check_for_updates(repo: str | None = None, timeout: float = 12.0) -> dict[st
     asset_name = ""
     download_url = ""
     asset_size = 0
-    for asset in data.get("assets") or []:
-        name = str(asset.get("name") or "")
-        if name.lower().endswith(".zip") and asset.get("browser_download_url"):
-            asset_name = name
-            download_url = str(asset["browser_download_url"])
-            asset_size = int(asset.get("size") or 0)
-            break
+    zip_assets = [
+        a for a in (data.get("assets") or [])
+        if str(a.get("name") or "").lower().endswith(".zip") and a.get("browser_download_url")
+    ]
+    chosen_asset = next(
+        (a for a in zip_assets if str(a.get("name") or "").lower().endswith("_patch.zip")),
+        zip_assets[0] if zip_assets else None,
+    )
+    if chosen_asset is not None:
+        asset_name = str(chosen_asset.get("name") or "")
+        download_url = str(chosen_asset["browser_download_url"])
+        asset_size = int(chosen_asset.get("size") or 0)
 
     base_res.update(
         {
@@ -157,6 +162,7 @@ def check_for_updates(repo: str | None = None, timeout: float = 12.0) -> dict[st
             "asset_name": asset_name,
             "download_url": download_url,
             "asset_size": asset_size,
+            "is_patch": asset_name.lower().endswith("_patch.zip"),
         }
     )
     return base_res
@@ -165,6 +171,7 @@ def check_for_updates(repo: str | None = None, timeout: float = 12.0) -> dict[st
 def download_and_prepare_zip_update(
     download_url: str,
     on_progress: Callable[[int, int], None] | None = None,
+    on_stage: Callable[[str, int, int], None] | None = None,
 ) -> Path:
     tmp_dir = Path(tempfile.mkdtemp(prefix="dgr_update_"))
     zip_path = tmp_dir / "release.zip"
@@ -187,10 +194,17 @@ def download_and_prepare_zip_update(
                 downloaded += len(chunk)
                 if on_progress is not None:
                     on_progress(downloaded, total)
+                if on_stage is not None:
+                    on_stage("download", downloaded, total)
 
     extract_dir.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(zip_path, "r") as zf:
-        zf.extractall(extract_dir)
+        members = zf.infolist()
+        total_members = max(1, len(members))
+        for idx, member in enumerate(members, 1):
+            zf.extract(member, extract_dir)
+            if on_stage is not None and (idx % 20 == 0 or idx == total_members):
+                on_stage("extract", idx, total_members)
 
     children = [p for p in extract_dir.iterdir()]
     if len(children) == 1 and children[0].is_dir():
@@ -198,34 +212,49 @@ def download_and_prepare_zip_update(
     else:
         src_dir = extract_dir
 
-    bat_path = tmp_dir / "apply_update.bat"
+    def _ps_quote(val: Path | str) -> str:
+        return str(val).replace("'", "''")
+
+    ps1_path = tmp_dir / "apply_update.ps1"
     pid = os.getpid()
-    bat_lines = [
-        "@echo off",
-        "chcp 65001 >nul",
-        "setlocal",
-        f'set "PID={pid}"',
-        "set /a TRIES=0",
-        ":wait_loop",
-        'tasklist /FI "PID eq %PID%" 2>nul | find "%PID%" >nul',
-        "if not errorlevel 1 (",
-        "    set /a TRIES+=1",
-        "    if %TRIES% GEQ 30 goto do_copy",
-        "    timeout /t 1 /nobreak >nul",
-        "    goto wait_loop",
-        ")",
-        ":do_copy",
-        f'robocopy "{src_dir}" "{ROOT}" /E /R:3 /W:1 /XF config.yaml /XD data logs calib >nul',
-        f'start "" "{sys.executable}"',
-        f'rmdir /s /q "{tmp_dir}" >nul 2>&1',
+    ps_lines = [
+        "$ErrorActionPreference = 'SilentlyContinue'",
+        f"$targetPid = {pid}",
+        f"$srcDir = '{_ps_quote(src_dir)}'",
+        f"$dstDir = '{_ps_quote(ROOT)}'",
+        f"$exePath = '{_ps_quote(sys.executable)}'",
+        f"$tmpDir = '{_ps_quote(tmp_dir)}'",
+        "",
+        "Wait-Process -Id $targetPid -Timeout 15 -ErrorAction SilentlyContinue",
+        "if (Get-Process -Id $targetPid -ErrorAction SilentlyContinue) {",
+        "    Stop-Process -Id $targetPid -Force -ErrorAction SilentlyContinue",
+        "    Start-Sleep -Milliseconds 500",
+        "}",
+        "& robocopy $srcDir $dstDir /E /R:3 /W:1 /XF config.yaml /XD data logs calib | Out-Null",
+        "Start-Process -FilePath $exePath -WorkingDirectory $dstDir",
+        "Start-Sleep -Seconds 2",
+        "Remove-Item -LiteralPath $tmpDir -Recurse -Force -ErrorAction SilentlyContinue",
     ]
-    bat_path.write_text("\r\n".join(bat_lines) + "\r\n", encoding="utf-8")
-    return bat_path
+    ps1_path.write_text("\r\n".join(ps_lines) + "\r\n", encoding="utf-8-sig")
+    return ps1_path
 
 
-def launch_update_script(bat_path: Path) -> None:
-    flags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NO_WINDOW", 0)
-    subprocess.Popen(["cmd", "/c", str(bat_path)], creationflags=flags)
+def launch_update_script(script_path: Path) -> None:
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    subprocess.Popen(
+        [
+            "powershell.exe",
+            "-NoProfile",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-WindowStyle",
+            "Hidden",
+            "-File",
+            str(script_path),
+        ],
+        creationflags=flags,
+        close_fds=True,
+    )
 
 
 def apply_git_update() -> tuple[bool, str]:

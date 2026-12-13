@@ -703,7 +703,7 @@ class MainWindow(FluentWindow):
             return
         u_cfg = updater.load_update_config()
         latest = str(res.get("latest_version") or "")
-        if u_cfg.get("auto_update", False) and not self.runner.is_running:
+        if u_cfg.get("auto_update", False) and not self.runner.is_running():
             InfoBar.info(
                 "自動更新",
                 f"發現新版本 v{latest}，正在自動下載並更新…",

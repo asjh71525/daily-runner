@@ -143,14 +143,16 @@ def main() -> None:
     args = parser.parse_args()
 
     cur_ver, new_ver = _resolve_version(args.bump, args.explicit_version)
-    zip_path = RELEASE_DIR / f"{APP_NAME}_v{new_ver}_免安裝版.zip"
+    zip_path = RELEASE_DIR / f"DailyGameRunner_v{new_ver}_full.zip"
+    patch_zip_path = RELEASE_DIR / f"DailyGameRunner_v{new_ver}_patch.zip"
 
     if args.dry_run:
         if cur_ver != new_ver:
             print(f"[dry-run] version: {cur_ver} -> {new_ver}")
         else:
             print(f"[dry-run] version: {new_ver}")
-        print(f"[dry-run] output: {zip_path}")
+        print(f"[dry-run] full output:  {zip_path}")
+        print(f"[dry-run] patch output: {patch_zip_path}")
         return
 
     if cur_ver != new_ver:
@@ -230,10 +232,11 @@ def main() -> None:
         README_TEMPLATE.format(version=new_ver), encoding="utf-8"
     )
 
-    # 打包成 ZIP
+    # 打包完整版 ZIP + 輕量增量更新包（僅主程式與說明檔，約 8 MB）
     RELEASE_DIR.mkdir(exist_ok=True)
-    if zip_path.exists():
-        zip_path.unlink()
+    for zp in (zip_path, patch_zip_path):
+        if zp.exists():
+            zp.unlink()
     with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         for file_path in sorted(DIST_DIR.rglob("*")):
             if file_path.is_file():
@@ -241,8 +244,17 @@ def main() -> None:
                 zf.write(file_path, arcname.as_posix())
         zf.writestr(f"{APP_NAME}/data/", "")
 
-    size_mb = zip_path.stat().st_size / (1024 * 1024)
-    print(f"DONE: {zip_path} ({size_mb:.1f} MB)")
+    patch_files = [f"{APP_NAME}.exe", "使用說明.txt", "icon.jpg"]
+    with zipfile.ZipFile(patch_zip_path, "w", compression=zipfile.ZIP_DEFLATED) as pzf:
+        for rel in patch_files:
+            fp = DIST_DIR / rel
+            if fp.is_file():
+                pzf.write(fp, f"{APP_NAME}/{rel}")
+
+    full_mb = zip_path.stat().st_size / (1024 * 1024)
+    patch_mb = patch_zip_path.stat().st_size / (1024 * 1024)
+    print(f"DONE FULL:  {zip_path} ({full_mb:.1f} MB)")
+    print(f"DONE PATCH: {patch_zip_path} ({patch_mb:.1f} MB)")
 
 
 if __name__ == "__main__":
