@@ -233,17 +233,105 @@ def sign_in_name() -> str:
     return f"{os.environ.get('COMPUTERNAME', '.')}{_BS}{user}"
 
 
-# ----------------------------------------------------------------- Windows 認證管理員 + DPAPI 備援
-def _save_password_dpapi(username: str, password: str) -> None:
-    import win32crypt
+# ----------------------------------------------------------------- Windows 認證管理員 + DPAPI（純 ctypes，不依賴 pywin32）
+_CRED_TYPE_GENERIC = 1
+_CRED_PERSIST_LOCAL_MACHINE = 2
 
+
+class _CREDENTIALW(ctypes.Structure):
+    _fields_ = [
+        ("Flags", wintypes.DWORD),
+        ("Type", wintypes.DWORD),
+        ("TargetName", wintypes.LPWSTR),
+        ("Comment", wintypes.LPWSTR),
+        ("LastWritten", wintypes.FILETIME),
+        ("CredentialBlobSize", wintypes.DWORD),
+        ("CredentialBlob", ctypes.POINTER(ctypes.c_byte)),
+        ("Persist", wintypes.DWORD),
+        ("AttributeCount", wintypes.DWORD),
+        ("Attributes", ctypes.c_void_p),
+        ("TargetAlias", wintypes.LPWSTR),
+        ("UserName", wintypes.LPWSTR),
+    ]
+
+
+class _DATA_BLOB(ctypes.Structure):
+    _fields_ = [
+        ("cbData", wintypes.DWORD),
+        ("pbData", ctypes.POINTER(ctypes.c_byte)),
+    ]
+
+
+def _advapi32_cred():
+    lib = ctypes.WinDLL("advapi32", use_last_error=True)
+    lib.CredWriteW.argtypes = [ctypes.POINTER(_CREDENTIALW), wintypes.DWORD]
+    lib.CredWriteW.restype = wintypes.BOOL
+    lib.CredReadW.argtypes = [
+        wintypes.LPCWSTR,
+        wintypes.DWORD,
+        wintypes.DWORD,
+        ctypes.POINTER(ctypes.POINTER(_CREDENTIALW)),
+    ]
+    lib.CredReadW.restype = wintypes.BOOL
+    lib.CredDeleteW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD]
+    lib.CredDeleteW.restype = wintypes.BOOL
+    lib.CredFree.argtypes = [ctypes.c_void_p]
+    lib.CredFree.restype = None
+    return lib
+
+
+def _crypt32():
+    lib = ctypes.WinDLL("crypt32", use_last_error=True)
+    lib.CryptProtectData.argtypes = [
+        ctypes.POINTER(_DATA_BLOB),
+        wintypes.LPCWSTR,
+        ctypes.POINTER(_DATA_BLOB),
+        ctypes.c_void_p,
+        ctypes.c_void_p,
+        wintypes.DWORD,
+        ctypes.POINTER(_DATA_BLOB),
+    ]
+    lib.CryptProtectData.restype = wintypes.BOOL
+    lib.CryptUnprotectData.argtypes = [
+        ctypes.POINTER(_DATA_BLOB),
+        ctypes.POINTER(wintypes.LPWSTR),
+        ctypes.POINTER(_DATA_BLOB),
+        ctypes.c_void_p,
+        ctypes.c_void_p,
+        wintypes.DWORD,
+        ctypes.POINTER(_DATA_BLOB),
+    ]
+    lib.CryptUnprotectData.restype = wintypes.BOOL
+    return lib
+
+
+def _local_free(ptr: Any) -> None:
+    if ptr:
+        k32 = _kernel32()
+        k32.LocalFree.argtypes = [ctypes.c_void_p]
+        k32.LocalFree.restype = ctypes.c_void_p
+        k32.LocalFree(ptr)
+
+
+def _save_password_dpapi(username: str, password: str) -> None:
     raw = json.dumps({"u": username, "p": password}, ensure_ascii=False).encode("utf-8")
-    blob = win32crypt.CryptProtectData(raw, CRED_TARGET, None, None, None, 0)
+    buf = (ctypes.c_byte * len(raw)).from_buffer_copy(raw)
+    in_blob = _DATA_BLOB(len(raw), buf)
+    out_blob = _DATA_BLOB()
+    if not _crypt32().CryptProtectData(
+        ctypes.byref(in_blob), CRED_TARGET, None, None, None, 0, ctypes.byref(out_blob)
+    ):
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        encrypted = ctypes.string_at(out_blob.pbData, out_blob.cbData)
+    finally:
+        _local_free(out_blob.pbData)
+
     CRED_FALLBACK_PATH.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp_name = tempfile.mkstemp(prefix=".cred_", suffix=".tmp", dir=str(CRED_FALLBACK_PATH.parent))
     try:
         with os.fdopen(fd, "wb") as f:
-            f.write(blob)
+            f.write(encrypted)
         os.replace(tmp_name, CRED_FALLBACK_PATH)
     finally:
         if os.path.exists(tmp_name):
@@ -257,10 +345,20 @@ def _load_password_dpapi() -> tuple[str, str]:
     if not CRED_FALLBACK_PATH.exists():
         return "", ""
     try:
-        import win32crypt
-
-        blob = CRED_FALLBACK_PATH.read_bytes()
-        _, raw = win32crypt.CryptUnprotectData(blob, None, None, None, 0)
+        encrypted = CRED_FALLBACK_PATH.read_bytes()
+        if not encrypted:
+            return "", ""
+        buf = (ctypes.c_byte * len(encrypted)).from_buffer_copy(encrypted)
+        in_blob = _DATA_BLOB(len(encrypted), buf)
+        out_blob = _DATA_BLOB()
+        if not _crypt32().CryptUnprotectData(
+            ctypes.byref(in_blob), None, None, None, None, 0, ctypes.byref(out_blob)
+        ):
+            return "", ""
+        try:
+            raw = ctypes.string_at(out_blob.pbData, out_blob.cbData)
+        finally:
+            _local_free(out_blob.pbData)
         data = json.loads(raw.decode("utf-8"))
         return str(data.get("u") or ""), str(data.get("p") or "")
     except Exception:
@@ -276,17 +374,23 @@ def _delete_password_dpapi() -> None:
 
 def save_password(username: str, password: str) -> None:
     try:
-        import win32cred
-
-        cred = {
-            "Type": win32cred.CRED_TYPE_GENERIC,
-            "TargetName": CRED_TARGET,
-            "UserName": username,
-            "CredentialBlob": str(password),
-            "Persist": win32cred.CRED_PERSIST_LOCAL_MACHINE,
-            "Comment": "手遊日活管家子畫面登入憑證",
-        }
-        win32cred.CredWrite(cred, 0)
+        pwd_bytes = str(password).encode("utf-16-le")
+        buf = (ctypes.c_byte * len(pwd_bytes)).from_buffer_copy(pwd_bytes) if pwd_bytes else None
+        cred = _CREDENTIALW(
+            Flags=0,
+            Type=_CRED_TYPE_GENERIC,
+            TargetName=CRED_TARGET,
+            Comment="手遊日活管家子畫面登入憑證",
+            CredentialBlobSize=len(pwd_bytes),
+            CredentialBlob=buf,
+            Persist=_CRED_PERSIST_LOCAL_MACHINE,
+            AttributeCount=0,
+            Attributes=None,
+            TargetAlias=None,
+            UserName=username,
+        )
+        if not _advapi32_cred().CredWriteW(ctypes.byref(cred), 0):
+            raise ctypes.WinError(ctypes.get_last_error())
         _delete_password_dpapi()
     except Exception:
         _save_password_dpapi(username, password)
@@ -294,16 +398,20 @@ def save_password(username: str, password: str) -> None:
 
 def load_password() -> tuple[str, str]:
     try:
-        import win32cred
-
-        cred = win32cred.CredRead(CRED_TARGET, win32cred.CRED_TYPE_GENERIC, 0)
-        blob = cred.get("CredentialBlob") or b""
-        if isinstance(blob, bytes):
-            pwd = blob.decode("utf-16-le", errors="ignore").rstrip("\0")
-        else:
-            pwd = str(blob)
-        if pwd:
-            return str(cred.get("UserName") or ""), pwd
+        adv = _advapi32_cred()
+        p_cred = ctypes.POINTER(_CREDENTIALW)()
+        if adv.CredReadW(CRED_TARGET, _CRED_TYPE_GENERIC, 0, ctypes.byref(p_cred)) and p_cred:
+            try:
+                c = p_cred.contents
+                user = str(c.UserName or "")
+                pwd = ""
+                if c.CredentialBlob and c.CredentialBlobSize > 0:
+                    raw = ctypes.string_at(c.CredentialBlob, c.CredentialBlobSize)
+                    pwd = raw.decode("utf-16-le", errors="ignore").rstrip("\0")
+                if pwd:
+                    return user, pwd
+            finally:
+                adv.CredFree(p_cred)
     except Exception:
         pass
     return _load_password_dpapi()
@@ -311,9 +419,7 @@ def load_password() -> tuple[str, str]:
 
 def delete_password() -> None:
     try:
-        import win32cred
-
-        win32cred.CredDelete(CRED_TARGET, win32cred.CRED_TYPE_GENERIC, 0)
+        _advapi32_cred().CredDeleteW(CRED_TARGET, _CRED_TYPE_GENERIC, 0)
     except Exception:
         pass
     _delete_password_dpapi()
