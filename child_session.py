@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import atexit
 import ctypes
 import json
 import os
@@ -14,6 +15,7 @@ import sys
 import tempfile
 import threading
 import time
+import winreg
 from ctypes import wintypes
 from pathlib import Path
 from typing import Any, Callable
@@ -41,35 +43,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "close_all_startup_apps": True,
 }
 
-DEFAULT_CLOSE_APPS = (
-    "discord.exe",
-    "onedrive.exe",
-    "telegram.exe",
-    "wechat.exe",
-    "weixin.exe",
-    "qq.exe",
-    "line.exe",
-)
-
 EPIC_PROCESS_NAMES = ("epicgameslauncher.exe", "epicwebhelper.exe")
-
-CHILD_KEEP_PROCESS_NAMES = frozenset({
-    "securityhealthsystray.exe",
-    "nvdisplay.container.exe",
-    "nvcontainer.exe",
-    "amdrsserv.exe",
-    "radeonsoftware.exe",
-    "igfxem.exe",
-    "igfxtray.exe",
-    "rtkauduservice64.exe",
-    "conhost.exe",
-    "dllhost.exe",
-    "svchost.exe",
-    "ace-tray.exe",
-    "sguard64.exe",
-    "sguardsvc64.exe",
-    "epiconlineservicesuserhelper.exe",
-})
 
 NO_SESSION = 0xFFFFFFFF
 _WTS_CLIENT_NAME = 10
@@ -266,7 +240,7 @@ def save_password(username: str, password: str) -> None:
         "Type": win32cred.CRED_TYPE_GENERIC,
         "TargetName": CRED_TARGET,
         "UserName": username,
-        "CredentialBlob": password.encode("utf-16-le"),
+        "CredentialBlob": str(password),
         "Persist": win32cred.CRED_PERSIST_LOCAL_MACHINE,
         "Comment": "手遊日活管家子畫面登入憑證",
     }
@@ -364,6 +338,69 @@ def remove_autostart() -> bool:
         return True
     except OSError:
         return False
+
+
+_EXPLORER_POLICIES_KEY = r"Software\Microsoft\Windows\CurrentVersion\Policies\Explorer"
+
+
+class StartupAppsLogonGuard:
+    """在子會話登入期間暫時停用 HKCU/HKLM Run 自啟動程式，逾時、手動釋放或結束時自動還原。"""
+
+    def __init__(self, timeout: float = 15.0):
+        self._lock = threading.Lock()
+        self._saved: list[tuple[int, str, int | None]] = []
+        self._restored = False
+        self._timer: threading.Timer | None = None
+        self._apply(winreg.HKEY_CURRENT_USER, "DisableCurrentUserRun")
+        self._apply(winreg.HKEY_LOCAL_MACHINE, "DisableLocalMachineRun")
+        atexit.register(self.restore)
+        if timeout > 0:
+            self._timer = threading.Timer(timeout, self.restore)
+            self._timer.daemon = True
+            self._timer.start()
+
+    def _apply(self, root: int, value_name: str) -> None:
+        try:
+            with winreg.CreateKeyEx(
+                root, _EXPLORER_POLICIES_KEY, 0, winreg.KEY_READ | winreg.KEY_SET_VALUE
+            ) as key:
+                try:
+                    prev, _ = winreg.QueryValueEx(key, value_name)
+                    previous: int | None = int(prev)
+                except FileNotFoundError:
+                    previous = None
+                self._saved.append((root, value_name, previous))
+                winreg.SetValueEx(key, value_name, 0, winreg.REG_DWORD, 1)
+        except OSError:
+            pass
+
+    def restore(self) -> None:
+        with self._lock:
+            if self._restored:
+                return
+            self._restored = True
+            timer = self._timer
+            self._timer = None
+            saved = list(self._saved)
+            self._saved.clear()
+        if timer is not None:
+            timer.cancel()
+        try:
+            atexit.unregister(self.restore)
+        except Exception:
+            pass
+        for root, value_name, previous in saved:
+            try:
+                with winreg.OpenKey(root, _EXPLORER_POLICIES_KEY, 0, winreg.KEY_SET_VALUE) as key:
+                    if previous is None:
+                        try:
+                            winreg.DeleteValue(key, value_name)
+                        except FileNotFoundError:
+                            pass
+                    else:
+                        winreg.SetValueEx(key, value_name, 0, winreg.REG_DWORD, int(previous))
+            except OSError:
+                pass
 
 
 # ----------------------------------------------------------------- Windows 工作排程器（免 UAC 提權）
@@ -482,102 +519,6 @@ def ensure_autostart() -> tuple[str, str]:
 
 
 # ----------------------------------------------------------------- 子會話 Agent
-def _close_duplicate_startup_apps() -> None:
-    my_sid = current_session_id()
-    for p in psutil.process_iter(["pid", "name"]):
-        try:
-            name = (p.info.get("name") or "").lower()
-            if name not in DEFAULT_CLOSE_APPS:
-                continue
-            if process_session_id(p.info["pid"]) == my_sid:
-                p.terminate()
-        except (psutil.Error, OSError):
-            pass
-
-
-def _protected_pids(my_sid: int) -> set[int]:
-    protected: set[int] = {os.getpid()}
-    try:
-        me = psutil.Process(os.getpid())
-        for anc in me.parents():
-            if process_session_id(anc.pid) == my_sid:
-                protected.add(anc.pid)
-        for child in me.children(recursive=True):
-            if process_session_id(child.pid) == my_sid:
-                protected.add(child.pid)
-    except (psutil.Error, OSError):
-        pass
-    return protected
-
-
-def _is_child_startup_app_to_close(
-    proc: psutil.Process,
-    my_sid: int,
-    protected: set[int],
-    win_dir_prefix: str,
-    root_prefix: str,
-) -> bool:
-    if proc.pid in protected or process_session_id(proc.pid) != my_sid:
-        return False
-    name = (proc.info.get("name") or "").lower()
-    if name in CHILD_KEEP_PROCESS_NAMES:
-        return False
-    exe = (proc.info.get("exe") or "").strip()
-    if not exe:
-        return False
-    exe_norm = os.path.normcase(os.path.abspath(exe))
-    if exe_norm.startswith(win_dir_prefix) or exe_norm.startswith(root_prefix):
-        return False
-    return True
-
-
-def close_child_startup_apps(wait_timeout: float = 2.0) -> int:
-    if not in_child_session()[0]:
-        return 0
-    my_sid = current_session_id()
-    protected = _protected_pids(my_sid)
-    win_dir_prefix = os.path.normcase(os.path.abspath(os.environ.get("SystemRoot", r"C:\Windows"))) + os.sep
-    root_prefix = os.path.normcase(os.path.abspath(str(ROOT))) + os.sep
-
-    targets: list[psutil.Process] = []
-    for proc in psutil.process_iter(["pid", "name", "exe"]):
-        try:
-            if _is_child_startup_app_to_close(proc, my_sid, protected, win_dir_prefix, root_prefix):
-                targets.append(proc)
-        except (psutil.Error, OSError):
-            continue
-
-    if not targets:
-        return 0
-    for proc in targets:
-        try:
-            proc.terminate()
-        except (psutil.Error, OSError):
-            pass
-    _, alive = psutil.wait_procs(targets, timeout=wait_timeout)
-    for proc in alive:
-        try:
-            proc.kill()
-        except (psutil.Error, OSError):
-            pass
-    return len(targets)
-
-
-def _start_child_startup_cleanup(srv: _AgentServer, stop_event: threading.Event) -> None:
-    def _worker() -> None:
-        for delay in (0.5, 3.0, 5.0, 8.0):
-            if stop_event.wait(delay):
-                return
-            if not load_config().get("close_all_startup_apps", True):
-                return
-            with srv.run_lock:  # type: ignore[attr-defined]
-                if srv.active_proc is not None:  # type: ignore[attr-defined]
-                    return
-            close_child_startup_apps()
-
-    threading.Thread(target=_worker, daemon=True).start()
-
-
 def _kill_tree_in_session(procs: list[psutil.Process], sid: int) -> None:
     targets: list[psutil.Process] = []
     for p in procs:
@@ -745,7 +686,6 @@ def run_agent(any_session: bool = False, elevated_relaunch: bool = False) -> int
     except Exception:
         pass
 
-    cleanup_stop = threading.Event()
     token = secrets.token_hex(16)
     srv = _AgentServer(("127.0.0.1", 0), _AgentHandler)
     srv.auth_token = token  # type: ignore[attr-defined]
@@ -763,13 +703,9 @@ def run_agent(any_session: bool = False, elevated_relaunch: bool = False) -> int
         },
     )
 
-    if is_child:
-        _start_child_startup_cleanup(srv, cleanup_stop)
-
     try:
         srv.serve_forever(poll_interval=0.5)
     finally:
-        cleanup_stop.set()
         try:
             ENDPOINT_PATH.unlink(missing_ok=True)
         except OSError:

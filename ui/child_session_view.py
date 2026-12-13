@@ -311,6 +311,7 @@ class ChildSessionInterface(ScrollArea):
         self._cfg = child_session.load_config()
         self._updating = False
         self._agent_ready = False
+        self._startup_guard: child_session.StartupAppsLogonGuard | None = None
 
         self.container = QWidget(self)
         self.setWidget(self.container)
@@ -384,7 +385,7 @@ class ChildSessionInterface(ScrollArea):
         self.auto_close_epic_chk = CheckBox("執行前自動關閉主桌面 Epic（避免登入衝突）", ctrl_card)
         self.auto_close_epic_chk.setChecked(bool(self._cfg.get("auto_close_host_epic", True)))
         self.auto_close_epic_chk.stateChanged.connect(self._on_auto_close_epic_changed)
-        self.close_startup_chk = CheckBox("進入子畫面時自動關閉所有自啟動程式", ctrl_card)
+        self.close_startup_chk = CheckBox("禁止子畫面載入開機自啟動程式（不影響主桌面）", ctrl_card)
         self.close_startup_chk.setChecked(bool(self._cfg.get("close_all_startup_apps", True)))
         self.close_startup_chk.stateChanged.connect(self._on_close_startup_changed)
         row2.addWidget(self.auto_close_epic_chk)
@@ -459,6 +460,11 @@ class ChildSessionInterface(ScrollArea):
     def _on_close_startup_changed(self) -> None:
         self._cfg["close_all_startup_apps"] = self.close_startup_chk.isChecked()
         child_session.save_config(self._cfg)
+
+    def _release_startup_guard(self) -> None:
+        if self._startup_guard is not None:
+            self._startup_guard.restore()
+            self._startup_guard = None
 
     def _init_resolution_combo(self) -> None:
         preset = str(self._cfg.get("resolution_preset") or "")
@@ -556,8 +562,14 @@ class ChildSessionInterface(ScrollArea):
             if dlg.saveCheck.isChecked():
                 try:
                     child_session.save_password(username, password)
-                except Exception:
-                    pass
+                except Exception as exc:
+                    InfoBar.warning(
+                        "儲存密碼失敗",
+                        str(exc),
+                        position=InfoBarPosition.TOP_RIGHT,
+                        duration=4000,
+                        parent=self.window(),
+                    )
 
         _, w, h = self._resolve_resolution()
         self._cfg["width"] = w
@@ -571,10 +583,14 @@ class ChildSessionInterface(ScrollArea):
         self.res_combo.setEnabled(False)
         self.disconnect_btn.setEnabled(True)
         try:
+            self._release_startup_guard()
+            if self._cfg.get("close_all_startup_apps", True):
+                self._startup_guard = child_session.StartupAppsLogonGuard(timeout=15.0)
             child_session.arm_child_launch()
             self.rdp_view.connect_session(w, h, username, password)
             self._poll_timer.start()
         except Exception as exc:
+            self._release_startup_guard()
             child_session.clear_child_launch_arm()
             self._set_badge("attension", "連線失敗")
             self.connect_btn.setEnabled(True)
@@ -589,6 +605,7 @@ class ChildSessionInterface(ScrollArea):
             )
 
     def disconnect_and_logoff(self) -> None:
+        self._release_startup_guard()
         self._poll_timer.stop()
         self._agent_ready = False
         try:
@@ -612,6 +629,7 @@ class ChildSessionInterface(ScrollArea):
         self._poll_agent()
 
     def _on_rdp_disconnected(self, reason: int) -> None:
+        self._release_startup_guard()
         self._poll_timer.stop()
         self._agent_ready = False
         self._set_badge("attension", "未連接")
