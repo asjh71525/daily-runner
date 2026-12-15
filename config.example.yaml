@@ -6,7 +6,6 @@ games:
 - id: nte
   name: 異環
   enabled: false
-  auto_pilgrimage: true
   icon: ''
   launch:
     type: ok
@@ -24,7 +23,6 @@ games:
     dir: ''
     app: ok-nte
     task: DailyRoutineTask
-    pilgrimage_task: AnomalyPilgrimage
     timeout_min: 40
   cleanup:
     kill_game: true

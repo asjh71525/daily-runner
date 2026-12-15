@@ -253,13 +253,6 @@ class GameStatusCard(CardWidget):
         self.hoyolab_body.setVisible(self._live_mode == "hoyolab")
         self.skport_body.setVisible(self._live_mode == "skport")
 
-        self.auto_pilgrimage_chk: CheckBox | None = None
-        if self.game_id == "nte":
-            self.auto_pilgrimage_chk = CheckBox("異象巡禮未滿時自動執行", self)
-            self.auto_pilgrimage_chk.setChecked(bool(game_cfg.get("auto_pilgrimage", False)))
-            self.auto_pilgrimage_chk.stateChanged.connect(self._on_auto_pilgrimage_changed)
-            layout.addWidget(self.auto_pilgrimage_chk)
-
         # 底部操作按鈕
         btn_row = QHBoxLayout()
         btn_row.setSpacing(8)
@@ -276,17 +269,9 @@ class GameStatusCard(CardWidget):
         if not self._updating_switch:
             self.enabled_toggled.emit(self.game_id, checked)
 
-    def _on_auto_pilgrimage_changed(self) -> None:
-        if not self._updating_switch and self.auto_pilgrimage_chk is not None:
-            self.option_toggled.emit(
-                self.game_id, "auto_pilgrimage", self.auto_pilgrimage_chk.isChecked()
-            )
-
     def set_running(self, running: bool) -> None:
         self.run_btn.setEnabled(not running)
         self.enable_switch.setEnabled(not running)
-        if self.auto_pilgrimage_chk is not None:
-            self.auto_pilgrimage_chk.setEnabled(not running)
 
     def _update_hoyolab_tiles(self, hoyolab_cache: dict[str, Any] | None) -> bool | None:
         cache = hoyolab_cache or {}
@@ -486,8 +471,6 @@ class GameStatusCard(CardWidget):
         self._updating_switch = True
         enabled = bool(game_cfg.get("enabled", True))
         self.enable_switch.setChecked(enabled)
-        if self.auto_pilgrimage_chk is not None:
-            self.auto_pilgrimage_chk.setChecked(bool(game_cfg.get("auto_pilgrimage", False)))
         self._updating_switch = False
 
         if game_cfg.get("runner") == "maa" or "maa" in game_cfg:

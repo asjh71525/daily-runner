@@ -739,25 +739,6 @@ class March7thRunner:
 
 
 # ----------------------------------------------------------------- 主流程
-def _should_run_nte_pilgrimage(game: dict, cfg: dict) -> tuple[bool, int, int]:
-    reset_hour = int(cfg.get("settings", {}).get("reset_hour", 4))
-    prog = tracker.sync_from_ok_logs(cfg)
-    week_key, _, _ = tracker.get_cycle_week(reset_hour=reset_hour)
-    entry = (
-        prog.get("weekly", {})
-        .get(week_key, {})
-        .get(game["id"], {})
-        .get("pilgrimage", {})
-    )
-    target = 3
-    for t in game.get("weekly_tasks") or []:
-        if t.get("id") == "pilgrimage":
-            target = int(t.get("target", 3))
-            break
-    cur = int(entry.get("count", 0) or 0)
-    return cur < target, cur, target
-
-
 def _is_daily_target_completed(game: dict, cfg: dict) -> bool:
     prog = tracker.sync_from_ok_logs(cfg)
     reset_hour = int(cfg.get("settings", {}).get("reset_hour", 4))
@@ -820,18 +801,6 @@ def run_game(game: dict, settings: dict) -> bool:
                         watch_game_processes=watch_procs,
                         game_gone_sec=gone_sec,
                     )
-                if game.get("id") == "nte" and game.get("auto_pilgrimage", False):
-                    need, cur, target = _should_run_nte_pilgrimage(game, load_config())
-                    if need:
-                        p_task = str((game.get("ok") or {}).get("pilgrimage_task") or "AnomalyPilgrimage")
-                        log.info(f"異象巡禮本週進度 {cur}/{target} 未滿，自動執行 ok-nte 異象巡禮（{p_task}）")
-                        p_ok = runner.run(
-                            settings.get("kill_existing_ok", True),
-                            task_override=p_task,
-                        )
-                        success = success and p_ok
-                    else:
-                        log.info(f"異象巡禮本週已滿（{cur}/{target}），略過異象巡禮")
     except Exception:
         log.exception("執行時發生例外")
     finally:
