@@ -23,12 +23,22 @@ from qfluentwidgets import (
     PrimaryPushButton,
     PushButton,
     ScrollArea,
+    SpinBox,
     SubtitleLabel,
     SwitchButton,
     TitleLabel,
 )
 
 import child_session
+
+
+class _NoWheelSpinBox(SpinBox):
+    def __init__(self, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+
+    def wheelEvent(self, event) -> None:
+        event.ignore()
 
 RDP_CLSID = "{8B918B82-7985-4C24-89DF-C33AD2BBFBCD}"  # MsRdpClient9NotSafeForScripting
 WS_CHILD, WS_CLIPCHILDREN = 0x40000000, 0x02000000
@@ -398,8 +408,18 @@ class ChildSessionInterface(ScrollArea):
         self.close_startup_chk = CheckBox("禁止子畫面載入開機自啟動程式（不影響主桌面）", ctrl_card)
         self.close_startup_chk.setChecked(bool(self._cfg.get("close_all_startup_apps", True)))
         self.close_startup_chk.stateChanged.connect(self._on_close_startup_changed)
+        self.guard_sec_spin = _NoWheelSpinBox(ctrl_card)
+        self.guard_sec_spin.setRange(5, 300)
+        self.guard_sec_spin.setValue(max(5, min(300, int(self._cfg.get("startup_guard_sec", 60)))))
+        self.guard_sec_spin.setEnabled(self.close_startup_chk.isChecked())
+        self.guard_sec_spin.setFixedWidth(120)
+        self.guard_sec_spin.valueChanged.connect(self._on_guard_sec_changed)
         row2.addWidget(self.auto_close_epic_chk)
         row2.addWidget(self.close_startup_chk)
+        row2.addSpacing(4)
+        row2.addWidget(CaptionLabel("阻擋時間：", ctrl_card))
+        row2.addWidget(self.guard_sec_spin)
+        row2.addWidget(CaptionLabel("秒", ctrl_card))
         row2.addStretch(1)
         c_lay.addLayout(row2)
 
@@ -468,7 +488,13 @@ class ChildSessionInterface(ScrollArea):
         child_session.save_config(self._cfg)
 
     def _on_close_startup_changed(self) -> None:
-        self._cfg["close_all_startup_apps"] = self.close_startup_chk.isChecked()
+        checked = self.close_startup_chk.isChecked()
+        self._cfg["close_all_startup_apps"] = checked
+        self.guard_sec_spin.setEnabled(checked)
+        child_session.save_config(self._cfg)
+
+    def _on_guard_sec_changed(self, val: int) -> None:
+        self._cfg["startup_guard_sec"] = int(val)
         child_session.save_config(self._cfg)
 
     def _release_startup_guard(self) -> None:
@@ -595,7 +621,9 @@ class ChildSessionInterface(ScrollArea):
         try:
             self._release_startup_guard()
             if self._cfg.get("close_all_startup_apps", True):
-                self._startup_guard = child_session.StartupAppsLogonGuard(timeout=30.0)
+                self._startup_guard = child_session.StartupAppsLogonGuard(
+                    timeout=float(self.guard_sec_spin.value())
+                )
             child_session.arm_child_launch()
             self.rdp_view.connect_session(w, h, username, password)
             self._poll_timer.start()

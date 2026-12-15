@@ -42,6 +42,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "auto_logoff_on_exit": True,
     "auto_close_host_epic": True,
     "close_all_startup_apps": True,
+    "startup_guard_sec": 60,
 }
 
 EPIC_PROCESS_NAMES = ("epicgameslauncher.exe", "epicwebhelper.exe")
@@ -500,7 +501,7 @@ _EXPLORER_POLICIES_KEY = r"Software\Microsoft\Windows\CurrentVersion\Policies\Ex
 class StartupAppsLogonGuard:
     """在子會話登入期間暫時停用 HKCU/HKLM Run 自啟動程式，逾時、手動釋放或結束時自動還原。"""
 
-    def __init__(self, timeout: float = 30.0):
+    def __init__(self, timeout: float = 60.0):
         self._lock = threading.Lock()
         self._saved: list[tuple[int, str, int | None]] = []
         self._restored = False
