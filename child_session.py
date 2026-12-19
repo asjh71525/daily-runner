@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import argparse
-import atexit
 import ctypes
 import json
 import os
@@ -15,7 +14,6 @@ import sys
 import tempfile
 import threading
 import time
-import winreg
 from ctypes import wintypes
 from pathlib import Path
 from typing import Any, Callable
@@ -23,6 +21,7 @@ from typing import Any, Callable
 import psutil
 
 from paths import ROOT
+from startup_guard import StartupAppsLogonGuard, recover as recover_startup_guard
 
 DATA_DIR = ROOT / "data"
 CONFIG_PATH = DATA_DIR / "child_session.json"
@@ -42,7 +41,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "auto_logoff_on_exit": True,
     "auto_close_host_epic": True,
     "close_all_startup_apps": True,
-    "startup_guard_sec": 60,
+    "startup_guard_sec": 100,
 }
 
 EPIC_PROCESS_NAMES = ("epicgameslauncher.exe", "epicwebhelper.exe")
@@ -493,69 +492,6 @@ def remove_autostart() -> bool:
         return True
     except OSError:
         return False
-
-
-_EXPLORER_POLICIES_KEY = r"Software\Microsoft\Windows\CurrentVersion\Policies\Explorer"
-
-
-class StartupAppsLogonGuard:
-    """在子會話登入期間暫時停用 HKCU/HKLM Run 自啟動程式，逾時、手動釋放或結束時自動還原。"""
-
-    def __init__(self, timeout: float = 60.0):
-        self._lock = threading.Lock()
-        self._saved: list[tuple[int, str, int | None]] = []
-        self._restored = False
-        self._timer: threading.Timer | None = None
-        self._apply(winreg.HKEY_CURRENT_USER, "DisableCurrentUserRun")
-        self._apply(winreg.HKEY_LOCAL_MACHINE, "DisableLocalMachineRun")
-        atexit.register(self.restore)
-        if timeout > 0:
-            self._timer = threading.Timer(timeout, self.restore)
-            self._timer.daemon = True
-            self._timer.start()
-
-    def _apply(self, root: int, value_name: str) -> None:
-        try:
-            with winreg.CreateKeyEx(
-                root, _EXPLORER_POLICIES_KEY, 0, winreg.KEY_READ | winreg.KEY_SET_VALUE
-            ) as key:
-                try:
-                    prev, _ = winreg.QueryValueEx(key, value_name)
-                    previous: int | None = int(prev)
-                except FileNotFoundError:
-                    previous = None
-                self._saved.append((root, value_name, previous))
-                winreg.SetValueEx(key, value_name, 0, winreg.REG_DWORD, 1)
-        except OSError:
-            pass
-
-    def restore(self) -> None:
-        with self._lock:
-            if self._restored:
-                return
-            self._restored = True
-            timer = self._timer
-            self._timer = None
-            saved = list(self._saved)
-            self._saved.clear()
-        if timer is not None:
-            timer.cancel()
-        try:
-            atexit.unregister(self.restore)
-        except Exception:
-            pass
-        for root, value_name, previous in saved:
-            try:
-                with winreg.OpenKey(root, _EXPLORER_POLICIES_KEY, 0, winreg.KEY_SET_VALUE) as key:
-                    if previous is None:
-                        try:
-                            winreg.DeleteValue(key, value_name)
-                        except FileNotFoundError:
-                            pass
-                    else:
-                        winreg.SetValueEx(key, value_name, 0, winreg.REG_DWORD, int(previous))
-            except OSError:
-                pass
 
 
 # ----------------------------------------------------------------- Windows 工作排程器（免 UAC 提權）

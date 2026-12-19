@@ -10,6 +10,11 @@ import sys
 import traceback
 from pathlib import Path
 
+if len(sys.argv) >= 4 and sys.argv[1] == "--watch-startup-guard":
+    import startup_guard
+
+    sys.exit(startup_guard.watch_main(sys.argv[2], sys.argv[3]))
+
 if sys.stdout is None:
     sys.stdout = open(os.devnull, "w", encoding="utf-8")
 if sys.stderr is None:
@@ -250,6 +255,22 @@ class MainWindow(FluentWindow):
 
         self._startup_update_worker: _UpdateCheckWorker | None = None
         QTimer.singleShot(5000, self._startup_update_check)
+
+        try:
+            ok, msg = child_session.recover_startup_guard()
+        except Exception as exc:
+            ok, msg = False, str(exc)
+        if not ok:
+            QTimer.singleShot(
+                300,
+                lambda m=msg: InfoBar.warning(
+                    "啟動項還原提醒",
+                    m,
+                    position=InfoBarPosition.TOP_RIGHT,
+                    duration=8000,
+                    parent=self,
+                ),
+            )
 
     def _load_app_icon(self) -> QIcon:
         for candidate in (

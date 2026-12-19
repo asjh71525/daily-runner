@@ -410,14 +410,14 @@ class ChildSessionInterface(ScrollArea):
         self.close_startup_chk.stateChanged.connect(self._on_close_startup_changed)
         self.guard_sec_spin = _NoWheelSpinBox(ctrl_card)
         self.guard_sec_spin.setRange(5, 300)
-        self.guard_sec_spin.setValue(max(5, min(300, int(self._cfg.get("startup_guard_sec", 60)))))
+        self.guard_sec_spin.setValue(max(5, min(300, int(self._cfg.get("startup_guard_sec", 100)))))
         self.guard_sec_spin.setEnabled(self.close_startup_chk.isChecked())
         self.guard_sec_spin.setFixedWidth(120)
         self.guard_sec_spin.valueChanged.connect(self._on_guard_sec_changed)
         row2.addWidget(self.auto_close_epic_chk)
         row2.addWidget(self.close_startup_chk)
         row2.addSpacing(4)
-        row2.addWidget(CaptionLabel("阻擋時間：", ctrl_card))
+        row2.addWidget(CaptionLabel("登入後阻擋：", ctrl_card))
         row2.addWidget(self.guard_sec_spin)
         row2.addWidget(CaptionLabel("秒", ctrl_card))
         row2.addStretch(1)
@@ -499,8 +499,23 @@ class ChildSessionInterface(ScrollArea):
 
     def _release_startup_guard(self) -> None:
         if self._startup_guard is not None:
-            self._startup_guard.restore()
+            guard = self._startup_guard
             self._startup_guard = None
+            try:
+                res = guard.restore()
+            except Exception as exc:
+                res = (False, str(exc))
+            if isinstance(res, tuple) and len(res) == 2 and not res[0]:
+                try:
+                    InfoBar.warning(
+                        "啟動項還原提醒",
+                        str(res[1]),
+                        position=InfoBarPosition.TOP_RIGHT,
+                        duration=8000,
+                        parent=self.window(),
+                    )
+                except Exception:
+                    pass
 
     def _init_resolution_combo(self) -> None:
         preset = str(self._cfg.get("resolution_preset") or "")
@@ -620,9 +635,13 @@ class ChildSessionInterface(ScrollArea):
         self.disconnect_btn.setEnabled(True)
         try:
             self._release_startup_guard()
-            if self._cfg.get("close_all_startup_apps", True):
+            already_active = child_session.child_session_id() is not None
+            if not already_active and self._cfg.get("close_all_startup_apps", True):
                 self._startup_guard = child_session.StartupAppsLogonGuard(
                     timeout=float(self.guard_sec_spin.value())
+                )
+                self.hint_lbl.setText(
+                    f"正在登入 Windows 子會話（{w}×{h}）…（{self._startup_guard.state}）"
                 )
             child_session.arm_child_launch()
             self.rdp_view.connect_session(w, h, username, password)
@@ -664,6 +683,8 @@ class ChildSessionInterface(ScrollArea):
         self.hint_lbl.setText("子畫面已連線，正在等待 Startup Agent 啟動…")
 
     def _on_rdp_login_complete(self) -> None:
+        if self._startup_guard is not None:
+            self._startup_guard.mark_logged_in()
         self._poll_agent()
 
     def _on_rdp_disconnected(self, reason: int) -> None:
@@ -695,6 +716,8 @@ class ChildSessionInterface(ScrollArea):
         if res:
             if not self._agent_ready:
                 self._agent_ready = True
+                if self._startup_guard is not None:
+                    self._startup_guard.mark_logged_in()
                 self._set_badge("success", "已連線（Agent 就緒）")
                 self.hint_lbl.setText(
                     f"子畫面與背景代理已就緒（Session {res.get('session_id')}），現在可在總覽頁執行任務。"
@@ -706,6 +729,7 @@ class ChildSessionInterface(ScrollArea):
 
     def cleanup_on_exit(self) -> None:
         self._poll_timer.stop()
+        self._release_startup_guard()
         if self.rdp_view.is_connected or child_session.child_session_id() is not None:
             if self._cfg.get("auto_logoff_on_exit", True):
                 self.disconnect_and_logoff()
