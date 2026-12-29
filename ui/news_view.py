@@ -158,7 +158,8 @@ class GameNewsInterface(ScrollArea):
         games = [(g, self._cache["games"][g["id"]]) for g in self._games if g["id"] in self._cache["games"]]
         updated = float(self._cache.get("updated") or 0)
         self.note.setText(f"來自各遊戲官方公告，{game_news.when_text(updated, now)} 更新，每 3 小時重讀。時間是亞洲服（UTC+8）。"
-                          if games else "還沒有資料，按「重新讀取」。")
+                          if games else "還沒有資料，按「重新讀取」。" if self._games
+                          else "目前沒有啟用的遊戲，請先到「總覽與執行」打開要玩的遊戲。")
         if self._selected == ALL:
             self._render_all(games, now)
         for g, data in games:

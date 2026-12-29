@@ -139,7 +139,8 @@ class Cache(unittest.TestCase):
         def broken(*_):
             raise OSError("沒網路")
         self.use(ww=broken)
-        left = g.MAX_AGE - (time.time() - g.refresh()["updated"])
+        updated = g.refresh()["updated"]
+        left = g.MAX_AGE - (time.time() - updated)
         self.assertTrue(800 < left <= 900)
         g.LOCK_PATH.write_text("")
         with mock.patch.object(g, "FETCHERS", {}):
