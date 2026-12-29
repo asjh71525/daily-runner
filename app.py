@@ -7,6 +7,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 import traceback
 from pathlib import Path
 
@@ -51,6 +52,7 @@ from version import __version__
 from ui.child_session_view import ChildSessionInterface
 from ui.dashboard import DashboardInterface
 from ui.history_view import HistoryInterface
+from ui.news_view import GameNewsInterface
 from ui.runner_controller import RunnerController
 from ui.scripts_view import ScriptSettingsInterface
 from ui.settings_view import SettingsInterface, _UpdateCheckWorker
@@ -102,11 +104,11 @@ def ensure_admin(no_elevate: bool) -> None:
     sys.exit(0)
 
 
-def _try_notify_existing_instance() -> bool:
+def _try_notify_existing_instance(message: bytes = b"SHOW") -> bool:
     sock = QLocalSocket()
     sock.connectToServer(IPC_NAME)
     if sock.waitForConnected(400):
-        sock.write(b"SHOW")
+        sock.write(message)
         sock.waitForBytesWritten(300)
         sock.disconnectFromServer()
         return True
@@ -198,6 +200,7 @@ class MainWindow(FluentWindow):
         # 子頁面（每個都已在各自 __init__ 設好 objectName）
         self.dashboard = DashboardInterface(self)
         self.tasks_view = TaskProgressInterface(self)
+        self.news_view = GameNewsInterface(self)
         self.child_session_view = ChildSessionInterface(self)
         self.history_view = HistoryInterface(self)
         self.scripts_view = ScriptSettingsInterface(self)
@@ -205,6 +208,7 @@ class MainWindow(FluentWindow):
 
         self.addSubInterface(self.dashboard, FIF.HOME, "總覽與執行")
         self.addSubInterface(self.tasks_view, FIF.CHECKBOX, "每日 / 每週任務")
+        self.addSubInterface(self.news_view, FIF.MEGAPHONE, "遊戲情報")
         self.addSubInterface(self.child_session_view, FIF.VIDEO, "子畫面")
         self.addSubInterface(self.history_view, FIF.HISTORY, "執行歷史")
         self.addSubInterface(self.scripts_view, FIF.APPLICATION, "腳本設定")
@@ -225,6 +229,14 @@ class MainWindow(FluentWindow):
         self._timer.setInterval(30_000)
         self._timer.timeout.connect(self._on_tick)
         self._timer.start()
+
+        # 桌寵的請求：連接子畫面，代理就緒後開始執行
+        self._pet_run: list[str] | None = None
+        self._pet_run_until = 0.0
+        self._pet_timer = QTimer(self)
+        self._pet_timer.setInterval(1000)
+        self._pet_timer.timeout.connect(self._on_pet_tick)
+        self._pet_timer.start()
 
         # 定期自動更新 HoYoLAB / SKPORT 即時資訊（預設 30 分鐘）
         self._hoyolab_timer = QTimer(self)
@@ -255,6 +267,7 @@ class MainWindow(FluentWindow):
 
         self._startup_update_worker: _UpdateCheckWorker | None = None
         QTimer.singleShot(5000, self._startup_update_check)
+        QTimer.singleShot(2500, lambda: self.news_view.fetch(False))
 
         try:
             ok, msg = child_session.recover_startup_guard()
@@ -356,8 +369,10 @@ class MainWindow(FluentWindow):
                 sock.waitForReadyRead(200)
                 data = bytes(sock.readAll()).decode("utf-8", errors="ignore")
                 sock.disconnectFromServer()
-                if "SHOW" in data:
+                if "SHOW" in data or "NEWS" in data:
                     self.show_and_focus()
+                if "NEWS" in data:
+                    self.switchTo(self.news_view)
 
     def _on_tray_activated(self, reason) -> None:
         if reason in (
@@ -381,6 +396,7 @@ class MainWindow(FluentWindow):
         if self._skport_worker and self._skport_worker.isRunning():
             self._skport_worker.quit()
             self._skport_worker.wait(1500)
+        self.news_view.shutdown()
         self.child_session_view.cleanup_on_exit()
         self.tray_icon.hide()
         app = QApplication.instance()
@@ -442,6 +458,7 @@ class MainWindow(FluentWindow):
         )
         self.tasks_view.refresh(self.cfg, self.progress)
         self.history_view.refresh(self.cfg, self.progress)
+        self.news_view.refresh(self.cfg)
 
     def _on_dashboard_child_mode(self, enabled: bool) -> None:
         self.child_session_view.set_mode_enabled(enabled)
@@ -473,6 +490,7 @@ class MainWindow(FluentWindow):
                     parent=self,
                 )
             else:
+                self.show_and_focus()
                 box = MessageBox(
                     "偵測到主桌面正在執行 Epic Games Launcher",
                     "主系統的 Epic 與子畫面同時開啟可能導致登入失敗或卡住。\n是否先關閉主桌面的 Epic 再繼續執行？",
@@ -492,6 +510,28 @@ class MainWindow(FluentWindow):
                 duration=2500,
                 parent=self,
             )
+
+    def _on_pet_tick(self) -> None:
+        ids = child_session.take_run_request()
+        if ids is not None and not self.runner.is_running():
+            known = {g["id"] for g in tracker.load_yaml_config().get("games", [])}
+            if all(i in known for i in ids):
+                if not child_session.load_password()[1] or not child_session.renders_when_minimized():
+                    self.show_and_focus()  # 要輸入密碼，或縮小會讓子畫面停止更新
+                elif not self.isVisible():
+                    self.showMinimized()
+                self.switchTo(self.child_session_view)
+                if child_session.ping_agent(timeout=0.5) is None and self.child_session_view.connect_btn.isEnabled():
+                    self.child_session_view.connect_child_session()  # 可能停在密碼對話框，所以連完才記下請求
+                self._pet_run, self._pet_run_until = ids, time.monotonic() + 180
+        if self._pet_run is None:
+            return
+        if child_session.ping_agent(timeout=0.5) is not None:
+            ids, self._pet_run = self._pet_run, None
+            self._start_with_mode(ids or None)
+        elif time.monotonic() > self._pet_run_until or self.child_session_view.connect_btn.isEnabled():
+            self._pet_run = None  # 沒連上、取消輸入密碼或中途斷線：不留到下次連接才突然開始
+            self.show_and_focus()  # 原因寫在子畫面頁
 
     def _run_all(self) -> None:
         self._start_with_mode(None)
@@ -781,6 +821,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="手遊日活管家桌面介面")
     parser.add_argument("--no-elevate", action="store_true", help="跳過系統管理員權限提權")
     parser.add_argument("--minimized", action="store_true", help="啟動時縮小至系統匣")
+    parser.add_argument("--page", choices=("news",), help="啟動後打開的頁面")
     args = parser.parse_args()
 
     _setup_excepthook()
@@ -797,7 +838,7 @@ def main() -> None:
     app = QApplication(sys.argv)
     app.setQuitOnLastWindowClosed(False)
 
-    if _try_notify_existing_instance():
+    if _try_notify_existing_instance(b"NEWS" if args.page == "news" else b"SHOW"):
         sys.exit(0)
 
     QLocalServer.removeServer(IPC_NAME)
@@ -807,6 +848,8 @@ def main() -> None:
 
     win = MainWindow(ipc_server=server)
     app.setWindowIcon(win._app_icon)
+    if args.page == "news":
+        win.switchTo(win.news_view)
     if not args.minimized:
         win.show()
 

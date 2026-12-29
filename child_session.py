@@ -27,6 +27,7 @@ DATA_DIR = ROOT / "data"
 CONFIG_PATH = DATA_DIR / "child_session.json"
 ENDPOINT_PATH = DATA_DIR / "child_agent_endpoint.json"
 LAUNCH_ARM_PATH = DATA_DIR / "child_launch_arm.json"
+RUN_REQUEST_PATH = DATA_DIR / "pet_run_request.json"  # 桌寵請管家連接子畫面並執行
 LAUNCH_ARM_TTL_SECONDS = 120.0
 CRED_FALLBACK_PATH = DATA_DIR / "child_cred.bin"
 CRED_TARGET = "DailyGameRunner_ChildSession"
@@ -84,6 +85,39 @@ def save_config(cfg: dict[str, Any]) -> None:
     merged = dict(DEFAULT_CONFIG)
     merged.update(cfg)
     _atomic_write_json(CONFIG_PATH, merged)
+
+
+def take_run_request(max_age: float = 60.0) -> list[str] | None:
+    """取走桌寵（claudia）留下的執行請求：[] 是全部啟用的遊戲，None 是沒有請求。只用一次，太舊的不算。"""
+    try:
+        data = json.loads(RUN_REQUEST_PATH.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError):
+        data = None
+    try:
+        RUN_REQUEST_PATH.unlink()
+    except OSError:
+        return None  # 刪不掉就不執行，免得同一個請求跑好幾次
+    try:
+        if not 0 <= time.time() - float(data["ts"]) <= max_age:
+            return None
+        return [str(x) for x in data["game_ids"]]
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def renders_when_minimized() -> bool:
+    """遠端桌面控制項預設在視窗最小化時停止更新畫面，子畫面裡看圖操作的腳本會卡住。設成 2 才會繼續更新。"""
+    import winreg
+
+    for root in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
+        try:
+            with winreg.OpenKey(root, r"Software\Microsoft\Terminal Server Client") as key:
+                return winreg.QueryValueEx(key, "RemoteDesktop_SuppressWhenMinimized")[0] == 2
+        except OSError:
+            continue
+    return False
 
 
 def arm_child_launch() -> None:
