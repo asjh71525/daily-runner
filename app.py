@@ -44,6 +44,7 @@ from qfluentwidgets import (
 import child_session
 import hoyolab_client
 import notifier
+import real_desktop
 from paths import ROOT
 import skport_client
 import tracker
@@ -80,6 +81,16 @@ def _pythonw_or_self() -> str:
         if pw.exists():
             return str(pw)
     return shutil.which("pythonw") or sys.executable
+
+
+def leave_app_container(no_elevate: bool) -> None:
+    """被封裝 App 關在隔離環境裡時，請檔案總管重新啟動自己，不然子畫面的自啟動保護會無效"""
+    if not real_desktop.registry_is_private():
+        return
+    own = [] if getattr(sys, "frozen", False) else [str(Path(__file__).resolve())]
+    exe = sys.executable if getattr(sys, "frozen", False) else _pythonw_or_self()
+    if real_desktop.launch(exe, [*own, *sys.argv[1:], "--relaunched"], str(ROOT), "open" if no_elevate else "runas"):
+        sys.exit(0)
 
 
 def ensure_admin(no_elevate: bool) -> None:
@@ -822,9 +833,12 @@ def main() -> None:
     parser.add_argument("--no-elevate", action="store_true", help="跳過系統管理員權限提權")
     parser.add_argument("--minimized", action="store_true", help="啟動時縮小至系統匣")
     parser.add_argument("--page", choices=("news",), help="啟動後打開的頁面")
+    parser.add_argument("--relaunched", action="store_true", help=argparse.SUPPRESS)  # 只重新啟動一次，免得繞圈
     args = parser.parse_args()
 
     _setup_excepthook()
+    if not args.relaunched:
+        leave_app_container(args.no_elevate)
     ensure_admin(args.no_elevate)
 
     try:

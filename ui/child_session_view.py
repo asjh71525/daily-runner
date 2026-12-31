@@ -30,6 +30,7 @@ from qfluentwidgets import (
 )
 
 import child_session
+import real_desktop
 
 
 class _NoWheelSpinBox(SpinBox):
@@ -637,6 +638,14 @@ class ChildSessionInterface(ScrollArea):
             self._release_startup_guard()
             already_active = child_session.child_session_id() is not None
             if not already_active and self._cfg.get("close_all_startup_apps", True):
+                if real_desktop.registry_is_private():
+                    InfoBar.warning(
+                        "這次擋不住自啟動程式",
+                        "管家是由別的 App 開的，改不到真正的啟動設定。請關掉管家，從捷徑重新打開。",
+                        position=InfoBarPosition.TOP_RIGHT,
+                        duration=10000,
+                        parent=self.window(),
+                    )
                 self._startup_guard = child_session.StartupAppsLogonGuard(
                     timeout=float(self.guard_sec_spin.value())
                 )
